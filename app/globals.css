@@ -211,3 +211,26 @@ table.lb .ok { color: #7be3a4; }
 table.lb .no { color: #ff8f85; }
 table.lb .bar { display: inline-block; width: 56px; height: 6px; border-radius: 4px; background: rgba(255,255,255,0.1); margin-right: 8px; vertical-align: middle; overflow: hidden; }
 table.lb .bar i { display: block; height: 100%; background: var(--accent); }
+
+/* ── global navbar ── */
+.navbar { position: fixed; top: 0; left: 0; right: 0; height: 56px; z-index: 45; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 14px; background: rgba(12,15,20,0.92); border-bottom: 1px solid var(--line); backdrop-filter: blur(8px); }
+.brandbox { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.company-logo { height: 30px; width: auto; display: block; }
+.brandbox .divider { width: 1px; height: 26px; background: var(--line); }
+.gamename { font-weight: 900; letter-spacing: 0.16em; font-size: 15px; white-space: nowrap; }
+.navbar .mid { display: flex; align-items: center; gap: 8px; }
+.navbar .top-actions { display: flex; gap: 8px; align-items: center; }
+.lb-btn { background: rgba(0,159,227,0.16); border-color: rgba(0,159,227,0.55); color: #8fd8ff; font-weight: 650; }
+.lb-btn:hover:not(:disabled) { background: rgba(0,159,227,0.28); }
+.score-badge { background: rgba(244,180,0,0.14); border: 1px solid rgba(244,180,0,0.45); color: #ffd666; padding: 5px 12px; border-radius: 20px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.toast { position: fixed; top: 66px; left: 50%; transform: translateX(-50%); z-index: 80; background: #3a1414; border: 1px solid #ff6b5e; color: #ffd2cc; padding: 9px 16px; border-radius: 10px; font-weight: 650; animation: toastIn 0.25s ease-out, toastOut 0.4s ease-in 2.2s forwards; pointer-events: none; }
+@keyframes toastIn { from { opacity: 0; transform: translate(-50%, -8px); } }
+@keyframes toastOut { to { opacity: 0; transform: translate(-50%, -8px); } }
+.intro { padding-top: 70px; }
+.intro-card { max-height: calc(100vh - 90px); }
+.debrief-back { padding-top: 76px; }
+.blocked { background: rgba(255,90,78,0.12); border: 1px solid rgba(255,90,78,0.5); color: #ffc9c3; border-radius: 10px; padding: 10px 12px; margin: 0 0 10px; font-size: 14px; line-height: 1.45; }
+.rules { margin: 0 0 10px; line-height: 1.45; }
+.stations, .panel, .hud, .log { top: 68px; }
+@media (max-width: 1180px) { .navbar .player-chip, .navbar .timer { display: none; } }
+@media (max-width: 760px) { .gamename, .brandbox .divider, .navbar .mid .tries span:first-child { display: none; } .company-logo { height: 22px; } .navbar .top-actions .btn.ghost small { display: none; } }
