@@ -5,6 +5,7 @@
 This is a Next.js + React Three Fiber game. You read the flight manual, put together an AERO-180 trainer aircraft in a 3D hangar, and launch it on a test flight.
 If every step matches the manual, the aircraft takes off, climbs and flies a circuit. Each mistake causes its own failure, and the accident investigation explains every one of them.
 
+
 ## Run it
 
 ```bash
