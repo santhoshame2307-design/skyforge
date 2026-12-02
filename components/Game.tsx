@@ -4,7 +4,7 @@ import { Suspense } from 'react';
 import { useGame } from '@/lib/store';
 import HangarScene from './Hangar';
 import FlightScene from './FlightScene';
-import { Debrief, FlightHUD, HangarUI, Intro, LeaderboardModal, ManualModal } from './UI';
+import { Debrief, FlightHUD, HangarUI, Intro, LeaderboardModal, ManualModal, Navbar } from './UI';
 
 // exposed for automated testing / debugging in the browser console
 if (typeof window !== 'undefined') (window as unknown as { __skyforge: typeof useGame }).__skyforge = useGame;
@@ -24,6 +24,7 @@ export default function Game() {
       >
         <Suspense fallback={null}>{inFlightWorld ? <FlightScene /> : <HangarScene />}</Suspense>
       </Canvas>
+      <Navbar />
       {screen === 'intro' && <Intro />}
       {screen === 'hangar' && <HangarUI />}
       {screen === 'flight' && <FlightHUD />}

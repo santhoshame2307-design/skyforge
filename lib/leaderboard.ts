@@ -61,6 +61,7 @@ export async function submitRun(run: RunInput): Promise<{ id: string | null; mod
   if (c) {
     const { data, error } = await c.from(TABLE).insert(clean).select('id').single();
     if (!error) return { id: (data as { id: string }).id, mode: 'online' };
+    if (error.code === '23505') return { id: null, mode: 'online', error: 'This player is already on the leaderboard' };
     // fall through to local so the run is never lost
     const id = saveLocal(clean);
     return { id, mode: 'local', error: error.message };
@@ -110,4 +111,56 @@ export function fmtTime(sec: number) {
   const s = Math.max(0, Math.round(sec));
   const m = Math.floor(s / 60);
   return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// ───────────────────────── 3-try limit ─────────────────────────
+
+export interface AttemptLog {
+  player_name: string;
+  division: string;
+  attempt_no: number;
+  success: boolean;
+  completion_pct: number;
+  primary_fault: string | null;
+}
+
+export interface Progress { attemptsUsed: number; finished: boolean; startedAt: number | null; manualPeeks: number; bestCompletion: number }
+const PROGRESS_KEY = 'skyforge-progress-v1';
+export const playerKey = (name: string, division: string) => `${name.trim().toLowerCase()}|${division.trim().toLowerCase()}`;
+
+function readProgress(): Record<string, Progress> {
+  try { return JSON.parse(localStorage.getItem(PROGRESS_KEY) || '{}'); } catch { return {}; }
+}
+export function getLocalProgress(name: string, division: string): Progress {
+  return readProgress()[playerKey(name, division)] ?? { attemptsUsed: 0, finished: false, startedAt: null, manualPeeks: 0, bestCompletion: 0 };
+}
+export function saveLocalProgress(name: string, division: string, patch: Partial<Progress>) {
+  const all = readProgress();
+  const k = playerKey(name, division);
+  all[k] = { ...getLocalProgress(name, division), ...patch };
+  try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+}
+
+/** combines the shared (Supabase) record with this browser's record — the stricter one wins */
+export async function playerStatus(name: string, division: string): Promise<Progress> {
+  const local = getLocalProgress(name, division);
+  const c = sb();
+  if (!c) return local;
+  try {
+    const { data, error } = await c.rpc('player_status', { p_name: name.trim(), p_division: division.trim() });
+    if (error || !data) return local;
+    const row = (Array.isArray(data) ? data[0] : data) as { attempts_used: number; finished: boolean } | undefined;
+    if (!row) return local;
+    return { ...local, attemptsUsed: Math.max(local.attemptsUsed, row.attempts_used), finished: local.finished || row.finished };
+  } catch {
+    return local;
+  }
+}
+
+export async function logAttempt(a: AttemptLog) {
+  const c = sb();
+  if (!c) return;
+  try {
+    await c.from('flight_attempts').insert({ ...a, player_name: a.player_name.trim(), division: a.division.trim(), primary_fault: a.primary_fault?.slice(0, 40) ?? null });
+  } catch { /* offline: the local record still enforces the limit on this device */ }
 }

@@ -1,7 +1,12 @@
 'use client';
 import { create } from 'zustand';
 import { FAULTS, FaultId, STATIONS, StationId, faultOrder } from './gameData';
-import { submitRun } from './leaderboard';
+import { logAttempt, playerStatus, saveLocalProgress, submitRun } from './leaderboard';
+
+export const MANUAL_PENALTY = 50;
+export const TRY_PENALTY = 300;
+/** score shown while playing: 1000 − 300 per extra try − 50 per manual look */
+export const liveScore = (attempt: number, peeks: number) => Math.max(0, 1000 - (attempt - 1) * TRY_PENALTY - peeks * MANUAL_PENALTY);
 
 /** every part choice + every setting = one decision */
 export const TOTAL_DECISIONS = STATIONS.reduce((n, s) => n + (s.part ? 1 : 0) + s.configs.length, 0);
@@ -84,11 +89,13 @@ interface GameState {
   finishedAt: number | null;
   submit: { state: 'idle' | 'saving' | 'saved' | 'error'; id: string | null; mode: 'online' | 'local' | null; error?: string };
   boardOpen: boolean;
+  toast: { text: string; t: number } | null;
+  bestCompletion: number;
 
+  beginCampaign: () => Promise<string | null>;
   setPlayer: (p: { name: string; division: string }) => void;
   openBoard: () => void;
   closeBoard: () => void;
-  startGame: () => void;
   setCam: (c: CamPreset) => void;
   setXray: (x: boolean) => void;
   setFlightCam: (c: FlightCam) => void;
@@ -97,7 +104,7 @@ interface GameState {
   finishInstall: () => void;
   setConfig: (key: string, v: string | number) => void;
   confirmStation: () => void;
-  openManual: (fromHangar: boolean) => void;
+  openManual: () => void;
   closeManual: () => void;
   toggleMute: () => void;
   launch: () => void;
@@ -132,14 +139,31 @@ export const useGame = create<GameState>((set, get) => ({
   finishedAt: null,
   submit: { state: 'idle', id: null, mode: null },
   boardOpen: false,
+  toast: null,
+  bestCompletion: 0,
 
+  beginCampaign: async () => {
+    const { name, division } = get().player;
+    const st = await playerStatus(name, division);
+    if (st.finished || st.attemptsUsed >= get().maxAttempts) {
+      return `${name.trim()} (${division.trim()}) has already used ${Math.min(st.attemptsUsed, 3) || 'all'} ${st.attemptsUsed === 1 ? 'try' : 'tries'} and finished the challenge. Each player gets one campaign of max 3 tries — check the leaderboard!`;
+    }
+    const startedAt = st.startedAt ?? Date.now();
+    saveLocalProgress(name, division, { startedAt, attemptsUsed: st.attemptsUsed });
+    set({
+      screen: 'hangar', cam: 'closeup', camNonce: get().camNonce + 1, xray: false,
+      attempt: st.attemptsUsed + 1, build: freshBuild(), stationIdx: 0, history: [], lastResult: null,
+      manualPeeks: st.manualPeeks, bestCompletion: st.bestCompletion,
+      startedAt, finishedAt: null, submit: { state: 'idle', id: null, mode: null },
+    });
+    return null;
+  },
   setPlayer: (p) => {
     set({ player: p });
     try { localStorage.setItem('skyforge-player', JSON.stringify(p)); } catch { /* ignore */ }
   },
   openBoard: () => set({ boardOpen: true }),
   closeBoard: () => set({ boardOpen: false }),
-  startGame: () => set({ screen: 'hangar', cam: 'closeup', camNonce: get().camNonce + 1, xray: false, startedAt: Date.now(), finishedAt: null, submit: { state: 'idle', id: null, mode: null } }),
   setCam: (c) => set({ cam: c, camNonce: get().camNonce + 1 }),
   setXray: (x) => set({ xray: x }),
   setFlightCam: (c) => set({ flightCam: c }),
@@ -179,20 +203,33 @@ export const useGame = create<GameState>((set, get) => ({
       set({ build: nb, stationIdx: next });
     }
   },
-  openManual: (fromHangar) => set({ manualOpen: true, manualPeeks: get().manualPeeks + (fromHangar ? 1 : 0) }),
+  openManual: () => {
+    // reading the manual is free at the briefing; every look after that costs 50 points
+    if (get().screen === 'intro') return set({ manualOpen: true });
+    const manualPeeks = get().manualPeeks + 1;
+    const { name, division } = get().player;
+    saveLocalProgress(name, division, { manualPeeks });
+    set({ manualOpen: true, manualPeeks, toast: { text: `−${MANUAL_PENALTY} points for opening the manual`, t: Date.now() } });
+  },
   closeManual: () => set({ manualOpen: false }),
   toggleMute: () => set({ muted: !get().muted }),
   launch: () => {
     const mistakes = evaluateBuild(get().build);
     const completion = Math.round(((TOTAL_DECISIONS - mistakes.length) / TOTAL_DECISIONS) * 100);
     const rec: AttemptRecord = { attempt: get().attempt, mistakes, primary: mistakes[0]?.faultId ?? null, success: mistakes.length === 0, completion };
-    set({ screen: 'flight', lastResult: rec, flightCam: 'chase', xray: false, log: [] });
+    const bestCompletion = Math.max(get().bestCompletion, completion);
+    const { name, division } = get().player;
+    // the try counts the moment the aircraft rolls out — refreshing cannot undo it
+    saveLocalProgress(name, division, { attemptsUsed: rec.attempt, bestCompletion, finished: rec.success || rec.attempt >= get().maxAttempts });
+    logAttempt({ player_name: name, division, attempt_no: rec.attempt, success: rec.success, completion_pct: completion, primary_fault: rec.primary });
+    set({ screen: 'flight', lastResult: rec, flightCam: 'chase', xray: false, log: [], bestCompletion });
   },
   flightEnded: () => {
     const r = get().lastResult!;
     const history = [...get().history, r];
     const final = r.success || r.attempt >= get().maxAttempts;
-    const score = r.success ? Math.max(100, 1000 - (r.attempt - 1) * 300 - get().manualPeeks * 50) : 0;
+    const best = Math.max(get().bestCompletion, ...history.map((h) => h.completion));
+    const score = r.success ? liveScore(r.attempt, get().manualPeeks) : Math.max(0, best * 5 - get().manualPeeks * MANUAL_PENALTY);
     set({ history, score });
     if (!final) return;
     const finishedAt = Date.now();
@@ -202,7 +239,7 @@ export const useGame = create<GameState>((set, get) => ({
       player_name: player.name || 'Pilot',
       division: player.division || '—',
       success: r.success,
-      completion_pct: Math.max(...history.map((h) => h.completion)),
+      completion_pct: best,
       attempts: r.attempt,
       duration_seconds: (finishedAt - (startedAt ?? finishedAt)) / 1000,
       score,
@@ -220,6 +257,6 @@ export const useGame = create<GameState>((set, get) => ({
   nextAttempt: () =>
     set({ attempt: get().attempt + 1, build: freshBuild(), stationIdx: 0, selected: null, screen: 'hangar', cam: 'closeup', camNonce: get().camNonce + 1, xray: false, installAnim: null }),
   restart: () =>
-    set({ attempt: 1, build: freshBuild(), stationIdx: 0, selected: null, screen: 'intro', history: [], lastResult: null, manualPeeks: 0, score: 0, xray: false, installAnim: null, startedAt: null, finishedAt: null, submit: { state: 'idle', id: null, mode: null } }),
+    set({ attempt: 1, build: freshBuild(), stationIdx: 0, selected: null, screen: 'intro', history: [], lastResult: null, manualPeeks: 0, bestCompletion: 0, score: 0, xray: false, installAnim: null, startedAt: null, finishedAt: null, submit: { state: 'idle', id: null, mode: null }, player: { name: '', division: '' } }),
   pushLog: (s) => set({ log: [...get().log.slice(-5), s] }),
 }));

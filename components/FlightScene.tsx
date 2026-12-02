@@ -6,6 +6,7 @@ import { Environment, Lightformer, OrbitControls, Sky } from '@react-three/drei'
 import { useGame } from '@/lib/store';
 import { createSim, stepSim, simHolder, RUNWAY_END, RUNWAY_W, TREE_Z, Sim } from '@/lib/sim';
 import { Aircraft, FC, XrayCtx } from './Aircraft';
+import logoImg from '@/assets/sonovision-logo.png';
 import { crashSound, engineOff, engineOn, engineSet, sfx } from '@/lib/audio';
 
 // ───────────────────────── world ─────────────────────────
@@ -235,6 +236,99 @@ function Effects({ sim, plane }: { sim: Sim; plane: React.RefObject<THREE.Group 
   );
 }
 
+// ───────────────────────── victory banner ─────────────────────────
+
+/** white advertising banner with the company logo, towed during the victory lap */
+function useBannerTexture() {
+  const tex = useMemo(() => {
+    const cv = document.createElement('canvas');
+    cv.width = 2048;
+    cv.height = 420;
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    const draw = (img?: HTMLImageElement) => {
+      const c = cv.getContext('2d')!;
+      c.fillStyle = '#ffffff';
+      c.fillRect(0, 0, cv.width, cv.height);
+      c.strokeStyle = '#009fe3';
+      c.lineWidth = 18;
+      c.strokeRect(9, 9, cv.width - 18, cv.height - 18);
+      if (img) {
+        const h = 300;
+        const w = (img.width / img.height) * h;
+        c.drawImage(img, (cv.width - w) / 2, (cv.height - h) / 2, w, h);
+      }
+      t.needsUpdate = true;
+    };
+    draw();
+    const img = new Image();
+    img.onload = () => draw(img);
+    img.src = logoImg.src;
+    return t;
+  }, []);
+  return tex;
+}
+
+function TowBanner({ sim }: { sim: Sim }) {
+  const tex = useBannerTexture();
+  const grp = useRef<THREE.Group>(null);
+  const cloth = useRef<THREE.Mesh>(null);
+  const geo = useMemo(() => new THREE.PlaneGeometry(9, 2, 30, 4), []);
+  // back face: same (shared) vertices, mirrored UVs so the logo is not reversed from the other side
+  const backGeo = useMemo(() => {
+    const b = new THREE.BufferGeometry();
+    b.setIndex(geo.index);
+    b.setAttribute('position', geo.attributes.position);
+    b.setAttribute('normal', geo.attributes.normal);
+    const uv = (geo.attributes.uv as THREE.BufferAttribute).clone();
+    for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+    b.setAttribute('uv', uv);
+    return b;
+  }, [geo]);
+  const base = useMemo(() => Float32Array.from(geo.attributes.position.array as Float32Array), [geo]);
+  useFrame(({ clock }) => {
+    const show = sim.phase === 'ended' && sim.outcome === 'success';
+    const g = grp.current;
+    if (!g) return;
+    g.visible = show;
+    if (!show) return;
+    const u = Math.min(1, (sim.t - sim.endT) / 1.6);
+    g.scale.set(1, 1, u);
+    // flutter: travelling wave along the banner
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const t = clock.elapsedTime;
+    for (let i = 0; i < pos.count; i++) {
+      const x = base[i * 3];
+      const k = (x + 4.5) / 9; // 0 at the leading (rope) edge, 1 at the tail
+      pos.setZ(i, Math.sin(t * 9 - x * 1.6) * 0.22 * k);
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+    backGeo.setAttribute('normal', geo.attributes.normal);
+  });
+  return (
+    <group ref={grp} visible={false}>
+      {/* tow rope from the tail */}
+      <mesh position={[0, FC - 0.25, -8.6]} rotation={[Math.PI / 2 - 0.06, 0, 0]}>
+        <cylinderGeometry args={[0.025, 0.025, 8.2, 6]} />
+        <meshStandardMaterial color="#e8e8e8" />
+      </mesh>
+      {/* the banner faces sideways; two faces so the logo reads correctly from both sides */}
+      <group position={[0, FC - 1.4, -17.2]}>
+        <mesh ref={cloth} geometry={geo} rotation={[0, Math.PI / 2, 0]}>
+          <meshStandardMaterial map={tex} side={THREE.FrontSide} roughness={0.8} />
+        </mesh>
+        <mesh geometry={backGeo} rotation={[0, Math.PI / 2, 0]}>
+          <meshStandardMaterial map={tex} side={THREE.BackSide} roughness={0.8} />
+        </mesh>
+        {/* weighted leading pole */}
+        <mesh position={[0, 0, 4.55]}><cylinderGeometry args={[0.05, 0.05, 2.3, 8]} /><meshStandardMaterial color="#444" /></mesh>
+      </group>
+    </group>
+  );
+}
+
 // ───────────────────────── scene ─────────────────────────
 
 export default function FlightScene() {
@@ -321,6 +415,10 @@ export default function FlightScene() {
       const want = sim.pos.clone().add(new THREE.Vector3(Math.sin(a) * 20, 8, Math.cos(a) * 20));
       cam.position.lerp(want, 1 - Math.exp(-1.5 * dt));
       cam.lookAt(target);
+    } else if (flightCam === 'chase' && sim.outcome === 'success') {
+      const want = sim.pos.clone().addScaledVector(fwd, -14).addScaledVector(side, -16).add(new THREE.Vector3(0, 5, 0));
+      cam.position.lerp(want, 1 - Math.exp(-2 * dt));
+      cam.lookAt(target.clone().addScaledVector(fwd, -7));
     } else if (flightCam === 'chase') {
       const want = sim.pos.clone().addScaledVector(fwd, -15).add(new THREE.Vector3(0, 4.5, 0));
       want.y = Math.max(want.y, 1.2);
@@ -376,7 +474,8 @@ export default function FlightScene() {
       {flightCam === 'orbit' && <OrbitControls ref={orbit} makeDefault enableDamping minDistance={4} maxDistance={80} />}
       <group ref={plane}>
         <XrayCtx.Provider value={false}>
-          <Aircraft build={flightBuild} vis={sim.vis} cowl />
+          <Aircraft build={flightBuild} vis={sim.vis} cowl livery />
+          <TowBanner sim={sim} />
         </XrayCtx.Provider>
       </group>
       <Effects sim={sim} plane={plane} />

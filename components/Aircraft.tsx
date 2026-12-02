@@ -6,6 +6,7 @@ import { Line } from '@react-three/drei';
 import type { Build } from '@/lib/store';
 import type { StationId, Vec3 } from '@/lib/gameData';
 import type { Vis } from '@/lib/vis';
+import logoImg from '@/assets/sonovision-logo.png';
 
 /** fuselage centre-line height above the ground (wheel bottoms at y = 0) */
 export const FC = 1.35;
@@ -110,6 +111,52 @@ export function placardTex(text = 'REMOVE BEFORE FLIGHT') {
 function hover(e: ThreeEvent<PointerEvent>, on: boolean) {
   e.stopPropagation();
   document.body.style.cursor = on ? 'pointer' : 'auto';
+}
+
+// ───────────────────────── company livery (Sonovision logo) ─────────────────────────
+
+const LOGO_ASPECT = 1725 / 383;
+let logoTexCache: THREE.Texture | null = null;
+export function useLogoTexture() {
+  return useMemo(() => {
+    if (!logoTexCache) {
+      logoTexCache = new THREE.TextureLoader().load(logoImg.src);
+      logoTexCache.colorSpace = THREE.SRGBColorSpace;
+      logoTexCache.anisotropy = 8;
+    }
+    return logoTexCache;
+  }, []);
+}
+
+/** a flat logo decal; width in metres, height follows the logo's aspect ratio */
+export function LogoDecal({ width, position, rotation, scale }: { width: number; position: Vec3; rotation?: [number, number, number]; scale?: Vec3 }) {
+  const tex = useLogoTexture();
+  return (
+    <mesh position={position} rotation={rotation} scale={scale} renderOrder={2}>
+      <planeGeometry args={[width, width / LOGO_ASPECT]} />
+      <meshStandardMaterial map={tex} transparent alphaTest={0.05} roughness={0.4} polygonOffset polygonOffsetFactor={-2} side={THREE.FrontSide} />
+    </mesh>
+  );
+}
+
+/** logos painted on both fuselage sides */
+function FuselageLivery() {
+  return (
+    <group>
+      <LogoDecal width={1.45} position={[0.618, FC + 0.04, -0.8]} rotation={[0, Math.PI / 2, 0]} />
+      <LogoDecal width={1.45} position={[-0.618, FC + 0.04, -0.8]} rotation={[0, -Math.PI / 2, 0]} />
+    </group>
+  );
+}
+
+/** logos on both faces of the fin (falls away with the tail) */
+function FinLivery() {
+  return (
+    <group>
+      <LogoDecal width={0.62} position={[0.042, FC + 0.78, -4.12]} rotation={[0, Math.PI / 2, 0]} />
+      <LogoDecal width={0.62} position={[-0.042, FC + 0.78, -4.12]} rotation={[0, -Math.PI / 2, 0]} />
+    </group>
+  );
 }
 
 // ───────────────────────── detachable (falls off in flight) ─────────────────────────
@@ -394,9 +441,10 @@ interface WingSideProps {
   vis?: Vis;
   interactive?: boolean;
   onToggle?: (k: string) => void;
+  livery?: boolean;
 }
 
-function WingSide({ side, variant, flaps, showAileron, onlyAileron, pins, fuel, pitot, vis, interactive, onToggle }: WingSideProps) {
+function WingSide({ side, variant, flaps, showAileron, onlyAileron, pins, fuel, pitot, vis, interactive, onToggle, livery }: WingSideProps) {
   const w = WINGS[(variant in WINGS ? variant : 'W-10') as keyof typeof WINGS];
   const grp = useRef<THREE.Group>(null);
   const ail = useRef<THREE.Group>(null);
@@ -443,6 +491,10 @@ function WingSide({ side, variant, flaps, showAileron, onlyAileron, pins, fuel, 
             <group position={[w.half * 0.28, -0.01, -CHORD]} rotation={[-flapRad, 0, 0]}>
               <mesh position={[0, 0, -0.14]}><boxGeometry args={[w.half * 0.44, 0.04, 0.28]} /><Mat color="#e3e7ec" skin rough={0.35} /></mesh>
             </group>
+            {/* company logo on the upper wing surface, readable from behind */}
+            {livery && (
+              <LogoDecal width={Math.min(2.0, w.half * 0.6)} position={[w.half * 0.56, 0.1, -0.5]} rotation={[-Math.PI / 2, 0, Math.PI]} scale={[side, 1, 1]} />
+            )}
             {/* spar bolts at root */}
             {[0.25, 0.55].map((z) => (
               <mesh key={z} position={[0.08, 0.085, -z]}><cylinderGeometry args={[0.025, 0.025, 0.02, 6]} /><Mat color="#c9ced4" metal={0.9} rough={0.25} /></mesh>
@@ -697,15 +749,18 @@ export interface AircraftProps {
   onToggle?: (k: string) => void;
   cableFocus?: 'elev' | 'ail' | null;
   cowl?: boolean;
+  /** paint the company logo on the aircraft (used for the test flight) */
+  livery?: boolean;
 }
 
-export function Aircraft({ build, vis, hide, interactive, onToggle, cableFocus, cowl }: AircraftProps) {
+export function Aircraft({ build, vis, hide, interactive, onToggle, cableFocus, cowl, livery }: AircraftProps) {
   const xray = useContext(XrayCtx);
   const on = (id: StationId) => build[id].installed && hide !== id && !!build[id].part;
   const c = (id: StationId, k: string) => build[id].config[k];
   return (
     <group>
       <Fuselage />
+      {livery && <FuselageLivery />}
       <Cockpit build={build} vis={vis} interactive={interactive} onToggle={onToggle} />
       {on('gear') && <GearPart variant={build.gear.part!} steer={c('gear', 'steer')} vis={vis} />}
       {(on('wings') || on('ailerons')) && (
@@ -720,6 +775,7 @@ export function Aircraft({ build, vis, hide, interactive, onToggle, cableFocus, 
           vis={vis}
           interactive={interactive}
           onToggle={onToggle}
+          livery={livery}
         />
       )}
       <Detachable flag={() => vis.detach.engine}>
@@ -731,6 +787,7 @@ export function Aircraft({ build, vis, hide, interactive, onToggle, cableFocus, 
       </Detachable>
       <Detachable flag={() => vis.detach.tail}>
         {on('tail') && <TailPart variant={build.tail.part!} vis={vis} />}
+        {on('tail') && livery && <FinLivery />}
       </Detachable>
       {on('electrical') && (
         <group position={batteryPos(c('electrical', 'loc'))}>

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useGame, CamPreset, FlightCam } from '@/lib/store';
+import { useGame, CamPreset, FlightCam, liveScore, MANUAL_PENALTY } from '@/lib/store';
+import logo from '@/assets/sonovision-logo.png';
 import { FAULTS, HOW_IT_WORKS, MANUAL, MOTTO, STATIONS, STATION_BY_ID } from '@/lib/gameData';
 import { simHolder } from '@/lib/sim';
 import { sfx } from '@/lib/audio';
@@ -37,6 +38,61 @@ function PlayerChip() {
   return <span className="player-chip">{p.name} · {p.division}</span>;
 }
 
+function ScoreBadge() {
+  const { attempt, manualPeeks, screen, score } = useGame();
+  const v = screen === 'victory' || screen === 'gameover' ? score : liveScore(attempt, manualPeeks);
+  return <span className="score-badge" title="1000 − 300 per extra try − 50 per manual look">★ {v} pts</span>;
+}
+
+function Toast() {
+  const toast = useGame((s) => s.toast);
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (!toast) return;
+    setShow(true);
+    const id = setTimeout(() => setShow(false), 2600);
+    return () => clearTimeout(id);
+  }, [toast]);
+  if (!toast || !show) return null;
+  return <div key={toast.t} className="toast">{toast.text}</div>;
+}
+
+/** Global navigation bar — visible on every screen */
+export function Navbar() {
+  const g = useGame();
+  const playing = g.screen !== 'intro';
+  const manualAvailable = g.screen === 'hangar' || g.screen === 'debrief';
+  return (
+    <>
+      <nav className="navbar">
+        <div className="brandbox">
+          <img src={logo.src} alt="Sonovision — Ortec Group" className="company-logo" />
+          <span className="divider" />
+          <span className="gamename">SKYFORGE</span>
+        </div>
+        {playing && (
+          <div className="mid">
+            <PlayerChip />
+            <Tries />
+            <Elapsed />
+            <ScoreBadge />
+          </div>
+        )}
+        <div className="top-actions">
+          {manualAvailable && (
+            <button className="btn ghost" onClick={g.openManual} title={`Each look costs ${MANUAL_PENALTY} points`}>
+              📖 Manual <small>(−{MANUAL_PENALTY})</small>
+            </button>
+          )}
+          <button className="btn lb-btn" onClick={g.openBoard}>🏆 Leaderboard</button>
+          <button className="btn ghost" onClick={g.toggleMute} aria-label="Sound">{g.muted ? '🔇' : '🔊'}</button>
+        </div>
+      </nav>
+      <Toast />
+    </>
+  );
+}
+
 function ManualBody() {
   return (
     <div className="manual">
@@ -68,7 +124,16 @@ export function ManualModal() {
 // ───────────────────────── intro / briefing ─────────────────────────
 
 export function Intro() {
-  const start = useGame((s) => s.startGame);
+  const begin = useGame((s) => s.beginCampaign);
+  const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState<string | null>(null);
+  const start = async () => {
+    setBusy(true);
+    setBlocked(null);
+    const msg = await begin();
+    setBusy(false);
+    if (msg) { setBlocked(msg); sfx('warn'); } else sfx('good');
+  };
   const player = useGame((s) => s.player);
   const setPlayer = useGame((s) => s.setPlayer);
   const openBoard = useGame((s) => s.openBoard);
@@ -120,17 +185,19 @@ export function Intro() {
         <div className="player-form">
           <label>
             <span>Your name</span>
-            <input value={player.name} maxLength={40} placeholder="e.g. Aisha Khan" onChange={(e) => setPlayer({ ...player, name: e.target.value })} />
+            <input value={player.name} maxLength={40} placeholder="e.g. Aisha Khan" onChange={(e) => { setBlocked(null); setPlayer({ ...player, name: e.target.value }); }} />
           </label>
           <label>
             <span>Division</span>
-            <input value={player.division} maxLength={40} placeholder="e.g. Engineering B" onChange={(e) => setPlayer({ ...player, division: e.target.value })} />
+            <input value={player.division} maxLength={40} placeholder="e.g. Engineering B" onChange={(e) => { setBlocked(null); setPlayer({ ...player, division: e.target.value }); }} />
           </label>
         </div>
+        {blocked && <p className="blocked">{blocked}</p>}
+        <p className="small rules">Each player gets <b>one campaign with a maximum of 3 tries</b>. A try is used as soon as the aircraft rolls out for its test flight. After you fly successfully or use all 3 tries, you cannot play again.</p>
         <div className="intro-actions">
           <button className="btn ghost" onClick={openBoard}>🏆 Leaderboard</button>
-          <button className="btn primary big" disabled={!ack || !player.name.trim() || !player.division.trim()} onClick={() => { sfx('good'); start(); }}>
-            {!player.name.trim() || !player.division.trim() ? 'Enter your name and division' : 'Enter the hangar'}
+          <button className="btn primary big" disabled={busy || !ack || !player.name.trim() || !player.division.trim()} onClick={start}>
+            {busy ? 'Checking your tries…' : !player.name.trim() || !player.division.trim() ? 'Enter your name and division' : 'Enter the hangar'}
           </button>
         </div>
       </div>
@@ -156,15 +223,6 @@ export function HangarUI() {
 
   return (
     <>
-      <div className="topbar">
-        <div className="logo">SKYFORGE <small>{MOTTO}</small></div>
-        <div className="mid"><PlayerChip /><Tries /><Elapsed /></div>
-        <div className="top-actions">
-          <button className="btn ghost" onClick={() => g.openManual(true)}>📖 Manual <small>(−50 pts)</small></button>
-          <button className="btn ghost" onClick={g.toggleMute}>{g.muted ? '🔇' : '🔊'}</button>
-        </div>
-      </div>
-
       <div className="stations">
         <h5>Assembly stations</h5>
         {STATIONS.map((s, i) => (
@@ -293,11 +351,6 @@ export function FlightHUD() {
   const label = s.phase === 'ended' ? (s.outcome === 'success' ? 'Flight complete' : s.outcome === 'abort' ? 'Aborted' : 'Crashed') : s.phase === 'failing' ? 'EMERGENCY' : s.lastPhaseLabel;
   return (
     <>
-      <div className="topbar">
-        <div className="logo">SKYFORGE <small>Test flight · Runway 36</small></div>
-        <div className="mid"><PlayerChip /><Tries /><Elapsed /></div>
-        <div className="top-actions"><button className="btn ghost" onClick={g.toggleMute}>{g.muted ? '🔇' : '🔊'}</button></div>
-      </div>
       <div className="hud">
         <div className={`phase ${s.phase === 'failing' || s.outcome === 'crash' ? 'bad' : ''}`}>{label}</div>
         <div className="gauges">
@@ -341,7 +394,7 @@ export function Debrief() {
         <div className="debrief win">
           <div className="st-kicker">Test flight report · {g.player.name} · {g.player.division}</div>
           <h1>The AERO-180 flies!</h1>
-          <p>You assembled the aircraft exactly to the manual. It took off, climbed to 360 ft and flew its circuit.</p>
+          <p>You assembled the aircraft exactly to the manual. It took off, climbed to 360 ft and flew its circuit. Your campaign is complete.</p>
           <div className="stats">
             <div><b>100%</b><span>complete</span></div>
             <div><b>{r.attempt}</b><span>{r.attempt === 1 ? 'try' : 'tries'}</span></div>
@@ -352,7 +405,7 @@ export function Debrief() {
           {g.history.length > 1 && <p className="small">Earlier tries: {g.history.filter((h) => !h.success).map((h) => `Try ${h.attempt} — ${h.mistakes.length} mistake(s)`).join(' · ')}</p>}
           <div className="win-actions">
             <button className="btn ghost big" onClick={g.openBoard}>🏆 View leaderboard</button>
-            <button className="btn primary big" onClick={g.restart}>Play again</button>
+            <button className="btn primary big" onClick={g.restart}>Next player</button>
           </div>
         </div>
       </div>
@@ -400,16 +453,16 @@ export function Debrief() {
               <div><b>{fmtTime(dur)}</b><span>time</span></div>
             </div>
             <SubmitStatus />
-            <p>All {g.maxAttempts} tries used. Read the manual again and start a new campaign.</p>
+            <p>All {g.maxAttempts} tries are used, so this player’s challenge is over and cannot be restarted.</p>
             <div className="win-actions">
               <button className="btn ghost big" onClick={g.openBoard}>🏆 View leaderboard</button>
-              <button className="btn primary big" onClick={g.restart}>Restart from the briefing</button>
+              <button className="btn primary big" onClick={g.restart}>Next player</button>
             </div>
           </>
         ) : (
           <div className="db-actions">
             <span>{g.maxAttempts - r.attempt} {g.maxAttempts - r.attempt === 1 ? 'try' : 'tries'} left. The next try starts from a bare fuselage.</span>
-            <button className="btn ghost" onClick={() => g.openManual(false)}>📖 Review manual (free here)</button>
+            <button className="btn ghost" onClick={g.openManual}>📖 Review manual (−{MANUAL_PENALTY} pts)</button>
             <button className="btn primary big" onClick={g.nextAttempt}>Start try {r.attempt + 1}</button>
           </div>
         )}

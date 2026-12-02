@@ -5,7 +5,6 @@
 This is a Next.js + React Three Fiber game. You read the flight manual, put together an AERO-180 trainer aircraft in a 3D hangar, and launch it on a test flight.
 If every step matches the manual, the aircraft takes off, climbs and flies a circuit. Each mistake causes its own failure, and the accident investigation explains every one of them.
 
-
 ## Run it
 
 ```bash
@@ -32,11 +31,20 @@ At the briefing, every player enters a **name** and a **division**. When a campa
 
 Ranking order: flew first → completion % → fewest tries → fastest time. The board can be filtered by division.
 
+**Rules enforced**
+
+- **One campaign per player** (name + division, case-insensitive), with a **maximum of 3 tries**. A try is counted the moment the aircraft rolls out. Refreshing the page does not give the try back.
+- After a successful flight, or after 3 crashes, that player is blocked from playing again.
+- Every try is logged in `flight_attempts`. The `player_status()` RPC returns the tries used and whether the player is finished. A unique index allows only one leaderboard row per player.
+- Every manual look after the briefing costs **50 points** and shows a toast. The score is shown live in the navbar.
+
+**Navbar.** It is visible on every screen and shows the company logo, the player, tries, timer, live score, Manual (−50) and the Leaderboard button.
+
 **Setup**
 
 1. Create a project at [supabase.com](https://supabase.com).
-2. Open **SQL Editor**, paste [`supabase/schema.sql`](supabase/schema.sql) and run it. This creates the `leaderboard` table, ranking indexes, row-level-security policies (public read + insert, no update or delete) and a `leaderboard_best` view.
-3. Copy `.env.example` to `.env.local` and fill in **Project URL** and **anon public key** from *Project Settings → API*.
+2. Open **SQL Editor**, paste [`supabase/schema.sql`](supabase/schema.sql) and run it. This creates the `leaderboard` and `flight_attempts` tables, the `player_status()` function, RLS policies (insert-only from the browser) and a `leaderboard_best` view. *(This is already applied to the `skyforge` project.)*
+3. `.env.local` is already filled in for the `skyforge` project. For another project, copy `.env.example` to `.env.local` and fill in **Project URL** and **anon public key** from *Project Settings → API*.
 4. Restart `npm run dev`, or rebuild. The `NEXT_PUBLIC_*` values are baked in at build time.
 
 Without these variables the game still works: runs are saved to a local leaderboard in the browser's localStorage, and the board shows "This device only".
@@ -74,5 +82,6 @@ lib/store.ts         zustand game state, build evaluation, tries & score
 lib/audio.ts         WebAudio synth (engine, clicks, crash, popper) — no audio files
 lib/leaderboard.ts   Supabase client + local fallback, ranking
 components/Confetti.tsx  party-popper confetti for the success screen
+assets/sonovision-logo.png  company logo shown in the navbar
 supabase/schema.sql  table, indexes, RLS policies, best-run view
 ```
